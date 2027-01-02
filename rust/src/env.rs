@@ -184,7 +184,9 @@ static STORAGE_ORDER: LazyLock<StorageOrder> = LazyLock::new(|| StorageOrder {
 /// builds only) proves it behaviourally where the desktop allows.
 #[allow(clippy::disallowed_methods)] // the one door clippy.toml points everyone to
 pub fn http_client_builder() -> reqwest::ClientBuilder {
-    Client::builder().tls_certs_only(mozilla_roots())
+    Client::builder()
+    .tls_certs_only(mozilla_roots())
+    .redirect(reqwest::redirect::Policy::none())
 }
 
 /// The compiled-in Mozilla roots as reqwest certificates. Each is a
@@ -333,6 +335,7 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()>
 /// is stripped with `without_url` before it becomes a message anyone can
 /// log.
 pub(crate) async fn fetch_text(url: &url::Url, most_bytes: usize) -> anyhow::Result<String> {
+    crate::qubes_hardening::validate_outbound_url(url).map_err(|e| anyhow::anyhow!(e))?;
     let mut request = CLIENT.get(url.clone());
     if let Some(token) = crate::server::token_for(url) {
         request = request.bearer_auth(token);
@@ -550,13 +553,17 @@ impl Env for XtremioEnv {
         // alone is logged, at debug. It is the readable half the addon
         // health record keeps too, enough to say which addon failed and
         // nothing about how it is configured.
-        let mut request = match reqwest::Request::try_from(Request::from_parts(parts, body)) {
+                let mut request = match reqwest::Request::try_from(Request::from_parts(parts, body)) {
             Ok(request) => request,
             Err(error) => {
                 return future::err(EnvError::Fetch(error.without_url().to_string())).boxed_env()
             }
         };
+        if let Err(reason) = crate::qubes_hardening::validate_outbound_url(request.url()) {
+            return future::err(EnvError::Fetch(reason)).boxed_env();
+        }
         let host = request.url().host_str().map(str::to_owned);
+
         // The embedded server's control API (settings, stats, create, ...)
         // requires its per-launch bearer token; no other host gets it.
         if let Some(token) = crate::server::token_for(request.url()) {
