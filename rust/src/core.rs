@@ -408,11 +408,13 @@ pub fn init(config: InitConfig) -> anyhow::Result<InitOutcome> {
     // take.
     env::set_storage_dir(&config.storage_dir)?;
 
-    let server_base_url = match config.server {
-        Some(server_config) => Some(server::start_in(&app, server_config)?),
+        let server_base_url = match config.server {
+        Some(server_config) => {
+            crate::qubes_hardening::record_cache_dir(server_config.cache_dir.clone());
+            Some(server::start_in(&app, server_config)?)
+        }
         None => None,
     };
-
     if let Err(error) = env::block_on(XtremioEnv::migrate_storage_schema()) {
         if migration_refuses_the_boot(&error) {
             // The rule `hydrate` keeps, for the same reason. The buckets are
@@ -702,8 +704,10 @@ fn retire(app: &AppState) -> anyhow::Result<()> {
     // Whatever the throttle says: the last minute of answers is the part
     // that would otherwise never reach the file. The flush is of *this*
     // state, the only one anything still counting can be counting into.
-    crate::addon_health::flush_in(app);
-    server::stop_in(app)
+        crate::addon_health::flush_in(app);
+    let stopped = server::stop_in(app);
+    crate::qubes_hardening::wipe_cache_dir();
+    stopped
 }
 
 #[cfg(test)]
