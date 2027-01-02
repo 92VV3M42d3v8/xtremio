@@ -85,6 +85,7 @@ pub fn buffer_profile(wire: &str) -> anyhow::Result<BufferProfile> {
 /// names. Errors when the server is not running or the string is not a URL.
 pub fn register_in(app: &AppState, streaming_url: &str) -> anyhow::Result<String> {
     let url = Url::parse(streaming_url).map_err(|_| anyhow::anyhow!("not a URL"))?;
+    crate::qubes_hardening::validate_streaming_url(&url)?;
     register_spec_in(app, MediaSpec::StreamingUrl(url))
 }
 
