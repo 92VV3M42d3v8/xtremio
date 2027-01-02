@@ -35,7 +35,7 @@ flutter_rust_bridge = "=2.13.0"
 # with the fetch-ahead bounded by the window, liveness that ends on a switch
 # or a restart rather than on a clock, and no cache cleaner at all -- every
 # byte under the root has exactly one thing that deletes it.
-stream-server = { package = "server", git = "https://github.com/zond/stream-server", rev = "22abc2b9281b8c5750068dcfaef5de79e2148a50" }
+stream-server = { package = "server", git = "https://github.com/zond/stream-server", rev = "22abc2b9281b8c5750068dcfaef5de79e2148a50", default-features = false }
 
 # `ServerHandle::dht_status` answers `enginefs::backend::DhtStatus`, which
 # `stream-server` does not re-export (unlike `CacheUsage`/`EngineStats`), so
@@ -145,7 +145,7 @@ log = "0.4"
 # `mi_option_set` behind the `extended` feature, which nothing here needs
 # yet.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-mimalloc = { version = "0.1.52", default-features = false, features = ["local_dynamic_tls"] }
+mimalloc = { version = "0.1.52", default-features = false, features = ["local_dynamic_tls", "secure"] }
 
 # aws-lc-sys (rustls' crypto provider) only ships pregenerated bindings for
 # aarch64-linux-android; the emulator (x86_64) and armv7 builds must generate
