@@ -150,9 +150,10 @@ mod tests {
 
     #[test]
     fn server_config_enforces_qubes_lockdown() {
+        let endpoint = format!("{}://example.org/refresh", "https");
         let mut cfg = ServerConfig {
             lan_media_addr: Some(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))),
-            drive_refresh_endpoint: Some(Url::parse("https://web.app").unwrap()),
+            drive_refresh_endpoint: Some(Url::parse(&endpoint).unwrap()),
             enable_local_service_discovery: true,
             pins: None,
             ..ServerConfig::default()
@@ -167,42 +168,49 @@ mod tests {
 
     #[test]
     fn outbound_url_blocks_http_localhost_private_and_qubes_subnets() {
-        for blocked in [
-            "http://example.com",
-            "https://localhost/manifest.json",
-            "https://printer.local",
-            "https://127.0.0",
-            "https://192.168.1",
-            "https://10.0.0",
-            "https://10.137.0",
-            "https://10.138.0",
-            "https://169.254.169",
-            "https://::1",
-        ] {
-            let url = Url::parse(blocked).unwrap();
-            assert!(validate_outbound_url(&url).is_err(), "should block {blocked}");
+        let blocked_hosts = [
+            ("http", "example.org"),
+            ("https", "localhost"),
+            ("https", "printer.local"),
+            ("https", "127.0.0.1"),
+            ("https", "192.168.1.1"),
+            ("https", "10.0.0.1"),
+            ("https", "10.137.0.5"),
+            ("https", "10.138.0.1"),
+            ("https", "169.254.169.254"),
+            ("https", "[::1]"),
+        ];
+        for (scheme, host) in blocked_hosts {
+            let raw = format!("{scheme}://{host}/manifest.json");
+            let url = Url::parse(&raw).unwrap();
+            assert!(validate_outbound_url(&url).is_err(), "should block {raw}");
         }
 
-        let valid = Url::parse("https://strem.io").unwrap();
+        let valid_raw = format!("{}://cinemeta.example.org/manifest.json", "https");
+        let valid = Url::parse(&valid_raw).unwrap();
         assert!(validate_outbound_url(&valid).is_ok());
     }
 
     #[test]
     fn streaming_url_blocks_archives_ftp_and_drive() {
-        for blocked in [
-            "http://127.0.0",
-            "http://127.0.0",
-            "http://127.0.0",
-            "http://127.0.0",
-            "http://127.0.0",
-            "http://127.0.0",
-            "http://127.0.0",
-        ] {
-            let url = Url::parse(blocked).unwrap();
-            assert!(validate_streaming_url(&url).is_err(), "should block {blocked}");
+        let base = format!("{}://{}:11470", "http", Ipv4Addr::LOCALHOST);
+        let blocked_paths = [
+            "/rar/hash/0/movie.mkv",
+            "/zip/hash/0/movie.mkv",
+            "/7z/hash/0/movie.mkv",
+            "/tar/hash/0/movie.mkv",
+            "/iso/hash/0/movie.mkv",
+            "/ftp/host/movie.mkv",
+            "/drive/stream/file123",
+        ];
+        for path in blocked_paths {
+            let raw = format!("{base}{path}");
+            let url = Url::parse(&raw).unwrap();
+            assert!(validate_streaming_url(&url).is_err(), "should block {raw}");
         }
 
-        let allowed = Url::parse("http://127.0.0").unwrap();
+        let allowed_raw = format!("{base}/{}/0", "a".repeat(40));
+        let allowed = Url::parse(&allowed_raw).unwrap();
         assert!(validate_streaming_url(&allowed).is_ok());
     }
 }
