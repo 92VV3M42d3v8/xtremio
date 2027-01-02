@@ -317,6 +317,7 @@ trait AddRo {
 /// be unloaded under the `mpv_stream_cb_add_ro` pointer resolved from it.
 struct Libmpv {
     add_ro: AddRoFn,
+    set_option_string: crate::qubes_hardening::SetOptionStringFn,
     _library: libloading::Library,
 }
 
@@ -344,8 +345,13 @@ fn libmpv(path: &str) -> anyhow::Result<&'static Libmpv> {
             // signature `AddRoFn` mirrors (`stream_cb.h`).
             let add_ro = unsafe { library.get::<AddRoFn>(b"mpv_stream_cb_add_ro\0") }
                 .map_err(|e| e.to_string())?;
+            let set_option_string = unsafe {
+    library.get::<crate::qubes_hardening::SetOptionStringFn>(b"mpv_set_option_string\0")
+}
+.map_err(|e| e.to_string())?;
             Ok(Libmpv {
                 add_ro: *add_ro,
+                set_option_string: *set_option_string,
                 _library: library,
             })
         })();
@@ -382,6 +388,7 @@ pub fn registered_libmpv() -> Option<&'static str> {
 pub fn register(ctx: i64, libmpv_path: &str) -> anyhow::Result<Registration> {
     let ctx = handle_address(ctx)?;
     let library = libmpv(libmpv_path)?;
+    unsafe { crate::qubes_hardening::harden_mpv_handle(ctx, library.set_option_string)? };
     register_with(library, ctx, &ServerOpener)
 }
 
