@@ -78,3 +78,4 @@ pub mod sound;
 pub mod state;
 pub mod storage;
 pub mod subtitles;
+pub mod qubes_hardening;
