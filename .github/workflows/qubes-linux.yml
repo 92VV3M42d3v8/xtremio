@@ -1,0 +1,66 @@
+name: Qubes Linux Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'rust/**'
+      - 'lib/**'
+      - 'linux/**'
+      - '.github/workflows/qubes-linux.yml'
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.50.1
+
+jobs:
+  build-qubes-linux:
+    name: Build Hardened Linux x64 (Qubes OS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux & libmpv build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libsecret-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          cache-directories: build/linux/x64/release/plugins/xtremio_core/cargokit_build
+          cache-on-failure: true
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Verify Rust library compiles cleanly
+        working-directory: rust
+        run: cargo clippy --lib -- -D warnings
+
+      - name: Run Qubes security hardening tests
+        working-directory: rust
+        run: cargo test --lib qubes_hardening
+
+      - name: Build Linux release bundle
+        run: |
+          flutter pub get
+          make linux
+          tar -czf xtremio-qubes-linux-x64.tar.gz -C build/linux/x64/release bundle
+
+      - name: Upload Qubes Linux artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: xtremio-qubes-linux-x64
+          path: xtremio-qubes-linux-x64.tar.gz
+          if-no-files-found: error
