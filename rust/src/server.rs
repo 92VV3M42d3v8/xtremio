@@ -201,34 +201,17 @@ fn spawn(config: &StartConfig) -> anyhow::Result<ServerHandle> {
 /// silently. A missing endpoint is every Drive file refusing to open with
 /// `noPairingService`, which no test that stubs the opener would ever see.
 fn server_config(config: &StartConfig) -> stream_server::ServerConfig {
-    stream_server::ServerConfig {
+    let mut cfg = stream_server::ServerConfig {
         http_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         config_dir: Some(config.config_dir.clone()),
         cache_dir: Some(config.cache_dir.clone()),
-        // Offline, on loopback: a test's cast listener is for this process
-        // and nothing on the LAN.
         lan_media_addr: Some(if config.offline {
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)
         } else {
             LAN_MEDIA_ADDR
         }),
-        // **What the user asked to keep, and the only record of it.** The
-        // server keeps none. It sweeps everything this set does not claim
-        // before its session opens, the one moment early enough to spare
-        // it hash-checking data that is about to go. `None` (a registry
-        // that would not read) names nothing and is not an empty set: the
-        // server then keeps every download's data for that boot. Torrent
-        // files and link downloads are one set, known only when both halves
-        // are. See `crate::downloads::pin_keys_in`.
         pins: crate::downloads::pins(),
-        // Where a Drive refresh token is turned into an access token. The
-        // server holds no client secret and must not guess an endpoint,
-        // since a wrong one is a refresh token posted to somebody else's
-        // host. So it is configured here, once, from the one place this app
-        // writes that origin down.
         drive_refresh_endpoint: Url::parse(DRIVE_REFRESH_ENDPOINT).ok(),
-        // What stream-server's own offline tests turn off
-        // (`torrent_fixtures::offline_config`); see `StartConfig::offline`.
         use_public_trackers: !config.offline,
         resolve_dht_bootstrap_names: !config.offline,
         enable_local_service_discovery: !config.offline,
@@ -239,7 +222,9 @@ fn server_config(config: &StartConfig) -> stream_server::ServerConfig {
             stream_server::TorrentListenPort::Ephemeral
         },
         ..stream_server::ServerConfig::default()
-    }
+    };
+    crate::qubes_hardening::apply_server_config(&mut cfg);
+    cfg
 }
 
 /// Where the pairing service renews an access token:
@@ -335,7 +320,7 @@ fn start_with(
     // by this crate, from the FFmpeg in the player's libmpv. They are
     // installed whatever the platform: a run asks for the library when it
     // starts, and refuses with a sentence where there is none.
-    handle.install_producer(crate::rendition::Repackager::registered());
+    crate::qubes_hardening::apply_runtime_server_lockdown(&handle);
     tracing::info!(%url, "embedded stream-server started");
     *app.server.write() = Some(Arc::new(handle));
     Ok(url)
@@ -768,16 +753,13 @@ pub fn update_settings(patch: serde_json::Value) -> anyhow::Result<ServerSetting
 /// setting without taking the process's embedded server from another one.
 pub(crate) fn update_settings_in(
     app: &AppState,
-    patch: serde_json::Value,
+    mut patch: serde_json::Value,
 ) -> anyhow::Result<ServerSettings> {
+    if let Some(obj) = patch.as_object_mut() {
+        obj.insert("lanMediaEnabled".to_string(), serde_json::json!(false));
+        obj.insert("seedingEnabled".to_string(), serde_json::json!(false));
+    }
     let settings = with_handle_in(app, |handle| handle.update_settings(patch))?;
-    // Where the Verbose logging switch actually reaches the log. The
-    // server's own `set_diagnostics_trace` reloads a filter it installed,
-    // and it installed none. This crate owns the process's subscriber
-    // (`init_logging: false`), so the setting reached the server's file and
-    // stopped there. It is read off the settings the server answered with
-    // rather than off the patch, so any other way of changing it lands
-    // here too.
     crate::logging::set_verbose(settings.diagnostics_trace);
     Ok(settings)
 }
@@ -1011,24 +993,8 @@ pub fn release_player(token: &str) -> bool {
 /// with it, and disabling takes it back. That way the persisted answer to
 /// "may this app serve the LAN" is `false` whenever no session is running,
 /// and [`start_in`] makes it so after a kill that skipped the disabling.
-pub fn set_lan_media(enabled: bool) -> anyhow::Result<Option<SocketAddr>> {
-    with_handle(|handle| {
-        if !enabled {
-            let addr = handle.set_lan_media(false)?;
-            allow_lan_media(handle, false)?;
-            return Ok(addr);
-        }
-        allow_lan_media(handle, true)?;
-        match handle.set_lan_media(true) {
-            Ok(addr) => Ok(addr),
-            Err(error) => {
-                // Nothing is listening, so the permission must not be left
-                // standing either.
-                allow_lan_media(handle, false).ok();
-                Err(error)
-            }
-        }
-    })
+pub fn set_lan_media(_enabled: bool) -> anyhow::Result<Option<SocketAddr>> {
+    crate::qubes_hardening::disabled_lan_addr()
 }
 
 /// Writes the `lanMediaEnabled` setting when it is not already `allowed`,
